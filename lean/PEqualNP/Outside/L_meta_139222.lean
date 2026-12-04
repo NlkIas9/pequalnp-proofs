@@ -1,43 +1,116 @@
 import PEqualNP.Defs
 
-namespace PEqualNP.Outside.L_meta_139222
+namespace PEqualNP.Outside.L_meta_139222_aux
 
-def wit : PEqualNP.CircuitLowerBounds.Circuit :=
-  ⟨[
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.and, [0, 3]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.or, [1, 2]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.or, [4, 7]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.and, [6, 8]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.or, [5, 7]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.and, [9, 10]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.not, [10]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.or, [5, 12]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.and, [8, 13]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.or, [0, 14]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.not, [15]⟩,
-    ⟨PEqualNP.CircuitLowerBounds.GateOp.or, [11, 16]⟩
-  ], 17⟩
+open PEqualNP.CircuitLowerBounds PEqualNP.MetaComplexity
 
-lemma fan : PEqualNP.MetaComplexity.FanInTwo wit := by
-  simp [PEqualNP.MetaComplexity.FanInTwo, wit]
+def mask6 : ℕ := 0xFFFFFFFFFFFFFFFF
 
-lemma sz : wit.size ≤ 12 := by decide
+def basis6 : List ℕ :=
+  [0xAAAAAAAAAAAAAAAA, 0xCCCCCCCCCCCCCCCC, 0xF0F0F0F0F0F0F0F0,
+   0xFF00FF00FF00FF00, 0xFFFF0000FFFF0000, 0xFFFFFFFF00000000]
 
-lemma vecEq (x : Fin 6 → Bool) : x = ![x 0, x 1, x 2, x 3, x 4, x 5] := by
-  funext i
-  fin_cases i <;> rfl
+def evalW (bank : List ℕ) (g : Gate) : ℕ :=
+  let args := g.inputs.map fun i => bank.getD i 0
+  match g.op with
+  | .and => args.foldr Nat.land mask6
+  | .or => args.foldr Nat.lor 0
+  | .not => mask6 ^^^ args.headD 0
+  | _ => 0
 
-set_option maxRecDepth 100000 in
-lemma evAll : ∀ (v0 v1 v2 v3 v4 v5 : Bool),
-    wit.eval (List.ofFn ![v0, v1, v2, v3, v4, v5]) = (12249976812441238869 : ℕ).testBit (PEqualNP.MetaComplexity.tableIndex ![v0, v1, v2, v3, v4, v5]) := by
+def stepW (bank : List ℕ) (g : Gate) : List ℕ :=
+  bank ++ [evalW bank g]
+
+theorem bitGetD (bank : List ℕ) (r i : ℕ) :
+    (bank.getD i 0).testBit r = (bank.map fun w => w.testBit r).getD i false := by
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_map]
+  cases bank[i]? <;> simp
+
+theorem mask6_bit {r : ℕ} (hr : r < 64) : mask6.testBit r = true := by
+  have hm : mask6 = 2 ^ 64 - 1 := by decide
+  rw [hm, Nat.testBit_two_pow_sub_one]
+  exact decide_eq_true hr
+
+theorem bitAnd {r : ℕ} (hr : r < 64) (xs : List ℕ) :
+    (xs.foldr Nat.land mask6).testBit r = (xs.map fun w => w.testBit r).all id := by
+  induction xs with
+  | nil => simp [mask6_bit hr]
+  | cons w ws ih => simp [Nat.testBit_and, ih]
+
+theorem bitOr (r : ℕ) (xs : List ℕ) :
+    (xs.foldr Nat.lor 0).testBit r = (xs.map fun w => w.testBit r).any id := by
+  induction xs with
+  | nil => simp
+  | cons w ws ih => simp [Nat.testBit_or, ih]
+
+theorem bitGate {r : ℕ} (hr : r < 64) (bank : List ℕ) (g : Gate)
+    (ho : g.op ∈ ({GateOp.and, GateOp.or, GateOp.not} : Set GateOp)) :
+    (evalW bank g).testBit r =
+      g.op.eval (g.inputs.map fun i => (bank.map fun w => w.testBit r).getD i false) := by
+  obtain ⟨op, ins⟩ := g
+  simp only [Set.mem_insert_iff, Set.mem_singleton_iff] at ho
+  rcases ho with rfl | rfl | rfl
+  · simp only [evalW, GateOp.eval, bitAnd hr, List.map_map]
+    congr 1; exact List.map_congr_left fun i _ => bitGetD bank r i
+  · simp only [evalW, GateOp.eval, bitOr, List.map_map]
+    congr 1; exact List.map_congr_left fun i _ => bitGetD bank r i
+  · cases ins with
+    | nil => simp [evalW, GateOp.eval, mask6_bit hr]
+    | cons i is =>
+      simp only [evalW, GateOp.eval, List.map_cons, List.headD_cons,
+        Nat.testBit_xor, mask6_bit hr, bitGetD]
+      cases (bank.map fun w => w.testBit r).getD i false <;> rfl
+
+theorem bitFold {r : ℕ} (hr : r < 64) (bank : List ℕ) (gs : List Gate)
+    (h : ∀ g ∈ gs, g.op ∈ ({GateOp.and, GateOp.or, GateOp.not} : Set GateOp)) :
+    (gs.foldl stepW bank).map (fun w => w.testBit r) =
+      gs.foldl (fun w g => w ++ [g.op.eval (g.inputs.map fun i => w.getD i false)])
+        (bank.map fun w => w.testBit r) := by
+  induction gs generalizing bank with
+  | nil => rfl
+  | cons g gs ih =>
+    simp only [List.foldl_cons]
+    rw [ih _ (fun g' hg' => h g' (List.mem_cons_of_mem _ hg'))]
+    simp only [stepW, List.map_append, List.map_cons, List.map_nil, bitGate hr bank g (h g List.mem_cons_self)]
+
+def idx6 (b0 b1 b2 b3 b4 b5 : Bool) : ℕ :=
+  (if b0 then 1 else 0) + (if b1 then 2 else 0) + (if b2 then 4 else 0) +
+  (if b3 then 8 else 0) + (if b4 then 16 else 0) + (if b5 then 32 else 0)
+
+theorem tableIndex_eq6 (x : Fin 6 → Bool) :
+    tableIndex x = idx6 (x 0) (x 1) (x 2) (x 3) (x 4) (x 5) := by
+  simp only [tableIndex, idx6, Fin.sum_univ_six, Fin.val_zero, Fin.val_one, Fin.val_two]
+  rfl
+
+theorem idx6_ok :
+    ∀ b0 b1 b2 b3 b4 b5 : Bool,
+      idx6 b0 b1 b2 b3 b4 b5 < 64 ∧
+      basis6.map (fun w => w.testBit (idx6 b0 b1 b2 b3 b4 b5)) = [b0, b1, b2, b3, b4, b5] := by
   decide +kernel
 
-theorem main : (PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 → Bool => (12249976812441238869 : ℕ).testBit (PEqualNP.MetaComplexity.tableIndex x)) 12) := by
-  refine ⟨wit, fan, sz, fun x => ?_⟩
-  rw [vecEq x]
-  exact evAll (x 0) (x 1) (x 2) (x 3) (x 4) (x 5)
+def witness : Circuit :=
+  ⟨[⟨.and, [5, 4]⟩, ⟨.not, [4]⟩, ⟨.or, [1, 2]⟩, ⟨.or, [6, 8]⟩, ⟨.and, [0, 3]⟩, ⟨.and, [9, 5]⟩, ⟨.or, [11, 0]⟩, ⟨.and, [9, 10]⟩, ⟨.not, [12]⟩, ⟨.or, [13, 14]⟩, ⟨.or, [9, 7]⟩, ⟨.and, [15, 16]⟩], 17⟩
 
-end PEqualNP.Outside.L_meta_139222
+theorem fan_ok : FanInTwo witness := by
+  intro g hg
+  simp only [witness, List.mem_cons, List.not_mem_nil, or_false] at hg
+  rcases hg with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
 
-theorem PEqualNP.Outside.L_meta_139222 : (PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 → Bool => (12249976812441238869 : ℕ).testBit (PEqualNP.MetaComplexity.tableIndex x)) 12) :=
-  PEqualNP.Outside.L_meta_139222.main
+theorem eval_ok : (witness.gates.foldl stepW basis6).getD witness.output 0 = 12249976812441238869 := by
+  decide +kernel
+
+theorem main_proof : PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 → Bool => (12249976812441238869 : ℕ).testBit (PEqualNP.MetaComplexity.tableIndex x)) 12 := by
+  refine ⟨witness, fan_ok, by decide, fun x => ?_⟩
+  have hspec := idx6_ok (x 0) (x 1) (x 2) (x 3) (x 4) (x 5)
+  have hti : tableIndex x = idx6 (x 0) (x 1) (x 2) (x 3) (x 4) (x 5) := tableIndex_eq6 x
+  have hof : List.ofFn x = [x 0, x 1, x 2, x 3, x 4, x 5] := by
+    simp [List.ofFn_succ]
+  have hf := bitFold hspec.1 basis6 witness.gates (fun g hg => (fan_ok g hg).1)
+  change (witness.gates.foldl (fun w g => w ++ [g.op.eval (g.inputs.map fun i => w.getD i false)])
+    (List.ofFn x)).getD witness.output false = (12249976812441238869 : ℕ).testBit (tableIndex x)
+  rw [hof, ← hspec.2, ← hf, ← bitGetD, eval_ok, hti]
+
+end PEqualNP.Outside.L_meta_139222_aux
+
+theorem PEqualNP.Outside.L_meta_139222 : PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 → Bool => (12249976812441238869 : ℕ).testBit (PEqualNP.MetaComplexity.tableIndex x)) 12 :=
+  PEqualNP.Outside.L_meta_139222_aux.main_proof
